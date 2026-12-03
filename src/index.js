@@ -1,0 +1,262 @@
+// Reelay: бот для групп Telegram. Видит ссылку на TikTok / Instagram / YouTube —
+// скачивает видео и отвечает им прямо в чат.
+
+import { mkdtemp, rm } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, basename } from 'node:path';
+import { createApi } from './telegram.js';
+import { extractVideoLinks } from './links.js';
+import { download, selfUpdate, version, DownloadError } from './downloader.js';
+
+const env = process.env;
+const cfg = {
+  token: env.BOT_TOKEN,
+  apiUrl: env.TELEGRAM_API_URL || 'https://api.telegram.org',
+  allowedChats: new Set((env.ALLOWED_CHAT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
+  allowPrivate: env.ALLOW_PRIVATE === '1',
+  maxDuration: Number(env.MAX_DURATION_SEC || 900),
+  // 50 МБ — лимит облачного Bot API; с локальным Bot API сервером можно до 2000
+  maxFileMb: Number(env.MAX_FILE_MB || 50),
+  concurrency: Number(env.CONCURRENCY || 2),
+  maxQueue: Number(env.MAX_QUEUE || 20),
+  timeoutSec: Number(env.DOWNLOAD_TIMEOUT_SEC || 300),
+  ytdlpPath: env.YTDLP_PATH || 'yt-dlp',
+  ffmpegPath: env.FFMPEG_PATH || '',
+  cookiesFile: env.COOKIES_FILE || '',
+  proxy: env.PROXY || '',
+  autoUpdate: env.YTDLP_AUTO_UPDATE === '1',
+  tmpDir: env.TMP_DIR || tmpdir(),
+};
+
+if (!cfg.token) {
+  console.error('BOT_TOKEN не задан (см. .env.example)');
+  process.exit(1);
+}
+
+const api = createApi(cfg.token, cfg.apiUrl);
+
+// --- Очередь с ограничением параллельности -----------------------------------
+let active = 0;
+const queue = [];
+function enqueue(job) {
+  if (queue.length >= cfg.maxQueue) return false;
+  queue.push(job);
+  drain();
+  return true;
+}
+function drain() {
+  while (active < cfg.concurrency && queue.length) {
+    const job = queue.shift();
+    active++;
+    job()
+      .catch((err) => console.error('[job]', err))
+      .finally(() => {
+        active--;
+        drain();
+      });
+  }
+}
+
+// --- Кэш file_id: повторная ссылка отправляется мгновенно, без скачивания -------
+const cache = new Map(); // key -> [file_id, …]
+const CACHE_MAX = 1000;
+function remember(key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+}
+
+// --- Отправка видео (без подписи: только ролик ответом на сообщение со ссылкой) ---
+function replyTarget(msg) {
+  return {
+    chat_id: msg.chat.id,
+    ...(msg.is_topic_message && { message_thread_id: msg.message_thread_id }),
+    reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+  };
+}
+
+async function sendVideoFile(msg, item) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries({
+    ...replyTarget(msg),
+    supports_streaming: true,
+    duration: item.duration,
+    width: item.width,
+    height: item.height,
+  })) {
+    if (v !== undefined) form.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+  }
+  form.append('video', await openAsBlob(item.path, { type: 'video/mp4' }), basename(item.path));
+  const sent = await api.call('sendVideo', form, { retries: 1 });
+  return sent.video?.file_id ?? sent.document?.file_id;
+}
+
+const PLATFORM = { tiktok: 'TikTok', instagram: 'Instagram', youtube: 'YouTube' };
+
+const ERROR_TEXT = {
+  too_big: `видео больше ${cfg.maxFileMb} МБ, Telegram не даёт ботам отправлять такие файлы.`,
+  too_long: `видео длиннее ${Math.round(cfg.maxDuration / 60)} мин или это прямой эфир.`,
+  private: 'видео закрыто или требует входа в аккаунт.',
+  unavailable: 'видео недоступно или удалено.',
+  blocked: 'видео удалено или недоступно в регионе сервера бота.',
+  queue_full: 'сейчас слишком много загрузок, пришлите ссылку через пару минут.',
+  failed: 'сайт не отдал видео.',
+};
+
+// --- Статус-сообщение: «вижу ссылку» → прогресс-бар → удаляется, когда пришло видео ---
+function bar(percent) {
+  const filled = Math.round(percent / 10);
+  return `${'▰'.repeat(filled)}${'▱'.repeat(10 - filled)} ${Math.floor(percent)}%`;
+}
+
+const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
+
+function createStatus(msg, text) {
+  let id = null;
+  let last = text;
+  let chain = api
+    .call('sendMessage', { ...replyTarget(msg), text, disable_notification: true }, { retries: 1 })
+    .then((m) => (id = m.message_id))
+    .catch((err) => console.warn('[status]', err.message));
+
+  // Правки идут строго по очереди, чтобы старый текст не перезаписал новый
+  const enqueueOp = (op) => (chain = chain.then(op).catch(() => {}));
+
+  return {
+    set(next) {
+      return enqueueOp(async () => {
+        if (!id || next === last) return; // одинаковый текст Telegram отклоняет
+        last = next;
+        await api.call('editMessageText', { chat_id: msg.chat.id, message_id: id, text: next }, { retries: 1 });
+      });
+    },
+    remove() {
+      return enqueueOp(async () => {
+        if (id) await api.call('deleteMessage', { chat_id: msg.chat.id, message_id: id });
+        id = null;
+      });
+    },
+  };
+}
+
+function failureText(name, reason, err) {
+  let text = `❌ Не получилось скачать видео из ${name}: ${ERROR_TEXT[reason] ?? ERROR_TEXT.failed}`;
+  if (reason === 'failed' && err?.message) {
+    // «ERROR: [TikTok] 123: Unable to …» → «Unable to …»
+    const detail = err.message.replace(/^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]+:\s*)?/, '').slice(0, 200);
+    if (detail) text += `\n${detail}`;
+  }
+  return text;
+}
+
+// --- Обработка одной ссылки ---------------------------------------------------
+async function sendFromCache(msg, link) {
+  const cached = cache.get(link.key);
+  if (!cached) return false;
+  try {
+    for (const fileId of cached) await api.call('sendVideo', { ...replyTarget(msg), video: fileId });
+    return true;
+  } catch (err) {
+    console.warn('[cache]', err.message);
+    cache.delete(link.key);
+    return false;
+  }
+}
+
+async function handleLink(msg, link, status) {
+  const head = `👀 Вижу видео из ${PLATFORM[link.platform]}`;
+  status.set(`${head}\n⏳ Загружаю…\n${bar(0)}`);
+
+  // Прогресс-бар: правим сообщение не чаще раза в 2 с (лимиты Telegram на правки)
+  let lastEdit = 0;
+  const onProgress = (percent, { downloaded, total }) => {
+    if (Date.now() - lastEdit < 2000) return;
+    lastEdit = Date.now();
+    status.set(`${head}\n⏳ Загружаю…\n${bar(percent)} · ${mb(downloaded)} / ${mb(total)} МБ`);
+  };
+
+  // «Отправляет видео…» в шапке чата, пока работаем (действие живёт ~5 с)
+  const action = () => api.call('sendChatAction', { chat_id: msg.chat.id, action: 'upload_video', ...(msg.is_topic_message && { message_thread_id: msg.message_thread_id }) }, { retries: 0 }).catch(() => {});
+  action();
+  const timer = setInterval(action, 4500);
+
+  const dir = await mkdtemp(join(cfg.tmpDir, 'reelay-'));
+  const started = Date.now();
+  try {
+    const items = await download(link.url, dir, cfg, onProgress);
+    status.set(`${head}\n📤 Отправляю в чат…\n${bar(100)}`);
+    const sent = [];
+    for (const item of items) {
+      const fileId = await sendVideoFile(msg, item);
+      if (fileId) sent.push(fileId);
+    }
+    if (sent.length) remember(link.key, sent);
+    await status.remove(); // видео пришло — статус больше не нужен
+    console.log(`[ok] ${link.url} → ${items.length} файл(ов), ${((Date.now() - started) / 1000).toFixed(1)} с`);
+  } catch (err) {
+    const reason = err instanceof DownloadError ? err.reason : err.code === 413 ? 'too_big' : 'failed';
+    console.error(`[fail:${reason}] ${link.url}: ${err.message}`);
+    await status.set(failureText(PLATFORM[link.platform], reason, err));
+  } finally {
+    clearInterval(timer);
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function processLink(msg, link) {
+  if (await sendFromCache(msg, link)) return;
+
+  const name = PLATFORM[link.platform];
+  const busy = active >= cfg.concurrency;
+  // Текст совпадает с первым кадром прогресса в handleLink — лишней правки не будет
+  const status = createStatus(msg, `👀 Вижу видео из ${name}\n${busy ? '🕒 В очереди…' : `⏳ Загружаю…\n${bar(0)}`}`);
+  if (!enqueue(() => handleLink(msg, link, status))) {
+    console.warn('[queue] переполнена, пропускаю', link.url);
+    await status.set(failureText(name, 'queue_full'));
+  }
+}
+
+// --- Апдейты ------------------------------------------------------------------
+function onUpdate(update) {
+  const msg = update.message;
+  if (!msg || msg.from?.is_bot || msg.via_bot) return;
+
+  const { type, id } = msg.chat;
+  const isGroup = type === 'group' || type === 'supergroup';
+  if (!isGroup && !(type === 'private' && cfg.allowPrivate)) return;
+  if (cfg.allowedChats.size && !cfg.allowedChats.has(String(id))) return;
+
+  for (const link of extractVideoLinks(msg)) {
+    processLink(msg, link).catch((err) => console.error('[link]', err));
+  }
+}
+
+// --- Запуск -------------------------------------------------------------------
+const controller = new AbortController();
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.once(sig, () => {
+    console.log(`\n${sig}: останавливаюсь…`);
+    controller.abort();
+    // даём текущим загрузкам до 60 с, затем выходим
+    setTimeout(() => process.exit(0), 60_000).unref();
+  });
+}
+
+if (cfg.autoUpdate) {
+  await selfUpdate(cfg).catch((err) => console.warn('[yt-dlp -U]', err.message));
+  setInterval(() => selfUpdate(cfg).catch(() => {}), 24 * 3600_000).unref();
+}
+
+const me = await api.call('getMe');
+const ytdlp = await version(cfg).catch((err) => {
+  console.error(`yt-dlp не найден (${cfg.ytdlpPath}): ${err.message}`);
+  process.exit(1);
+});
+await api.call('deleteWebhook'); // long polling несовместим с вебхуком
+console.log(`@${me.username} запущен · yt-dlp ${ytdlp} · Node ${process.version}`);
+if (me.can_read_all_group_messages === false) {
+  console.warn('⚠ Privacy mode включён: в группах бот видит только команды и ответы ему.\n  @BotFather → /setprivacy → Disable (или сделайте бота админом группы).');
+}
+
+await api.poll(onUpdate, { signal: controller.signal });

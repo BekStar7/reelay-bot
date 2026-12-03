@@ -1,0 +1,34 @@
+# Fly.io: бот работает через long polling — HTTP-сервиса нет, публичные порты не нужны.
+# Должна работать ровно ОДНА машина: два процесса с getUpdates на одном токене конфликтуют (409).
+#
+# Первый запуск:
+#   fly apps create reelay-bot          # или другое свободное имя — тогда поправь app ниже
+#   fly secrets set BOT_TOKEN=...       # остальные секреты (PROXY, ALLOWED_CHAT_IDS) — так же
+#   fly deploy --ha=false
+#   fly scale count 1
+
+app = "reelay-bot"
+primary_region = "fra"
+
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  ALLOW_PRIVATE = "0"
+  MAX_DURATION_SEC = "900"
+  MAX_FILE_MB = "50"
+  CONCURRENCY = "2"
+  MAX_QUEUE = "20"
+  DOWNLOAD_TIMEOUT_SEC = "300"
+  TMP_DIR = "/tmp"
+
+# Нет [http_service] → машина не останавливается auto_stop'ом и работает постоянно.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

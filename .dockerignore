@@ -1,0 +1,5 @@
+.env
+cookies*.txt
+bin/
+node_modules/
+.git/
