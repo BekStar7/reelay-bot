@@ -1,4 +1,4 @@
-// Поиск ссылок на видео TikTok / Instagram / YouTube в сообщении Telegram.
+// Поиск ссылок на видео и посты TikTok / Instagram / YouTube в сообщении Telegram.
 
 const PLATFORMS = [
   {
@@ -19,7 +19,7 @@ const PLATFORMS = [
   {
     name: 'youtube',
     host: /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/,
-    path: (u) => youtubeId(u) !== null,
+    path: (u) => youtubeId(u) !== null || youtubePostId(u) !== null,
   },
 ];
 
@@ -36,6 +36,24 @@ function youtubeId(u) {
   return m ? m[1] : null;
 }
 
+// Посты сообщества: youtube.com/post/ID, youtube.com/channel/UC…/community?lb=ID
+function youtubePostId(u) {
+  const m = u.pathname.match(/^\/post\/([\w-]{10,})\/?$/);
+  if (m) return m[1];
+  const lb = u.searchParams.get('lb');
+  return /\/community\/?$/.test(u.pathname) && lb && /^[\w-]{10,}$/.test(lb) ? lb : null;
+}
+
+/**
+ * Что, скорее всего, за ссылкой: пост (картинки/карусель с описанием) или видео.
+ * Короткие ссылки TikTok (vm./t/) могут оказаться фото-постом — это выяснится при загрузке.
+ */
+function linkKind(platform, u) {
+  if (platform === 'youtube') return youtubePostId(u) ? 'post' : 'video';
+  if (platform === 'tiktok') return /\/photo\/\d+/.test(u.pathname) ? 'post' : 'video';
+  return /^\/(?:[\w.]+\/)?p\//.test(u.pathname) ? 'post' : 'video';
+}
+
 /** Разбирает строку в URL, если это поддерживаемая ссылка на видео. */
 export function matchVideoUrl(raw) {
   let u;
@@ -50,17 +68,24 @@ export function matchVideoUrl(raw) {
   const platform = PLATFORMS.find((p) => p.host.test(u.hostname) && p.path(u));
   if (!platform) return null;
 
+  const kind = linkKind(platform.name, u);
   // Ключ кэша: одно и то же видео по разным ссылкам → один ключ.
   let key;
-  if (platform.name === 'youtube') {
+  if (platform.name === 'youtube' && kind === 'post') {
+    const id = youtubePostId(u);
+    key = `youtube:post:${id}`;
+    u = new URL(`https://www.youtube.com/post/${id}`);
+  } else if (platform.name === 'youtube') {
     key = `youtube:${youtubeId(u)}`;
     u = new URL(`https://www.youtube.com/watch?v=${youtubeId(u)}`);
   } else {
     u.hash = '';
     u.search = ''; // ?igsh=…, ?is_from_webapp=… — трекинг, видео не меняет
-    key = `${platform.name}:${u.hostname.replace(/^(www|m)\./, '')}${u.pathname.replace(/\/$/, '')}`;
+    // instagram.com/user/p/ID и instagram.com/p/ID — один пост
+    const path = u.pathname.replace(/\/$/, '').replace(/^\/[\w.]+\/(reels?|p|tv)\//, '/$1/');
+    key = `${platform.name}:${u.hostname.replace(/^(www|m)\./, '')}${path}`;
   }
-  return { platform: platform.name, url: u.toString(), key };
+  return { platform: platform.name, kind, url: u.toString(), key };
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"']+|\b(?:[\w-]+\.)*(?:tiktok\.com|instagram\.com|instagr\.am|youtube\.com|youtu\.be)\/[^\s<>"']+/gi;

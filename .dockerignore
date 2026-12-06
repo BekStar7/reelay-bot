@@ -3,3 +3,7 @@ cookies*.txt
 bin/
 node_modules/
 .git/
+.idea/
+.github/
+test/
+data/

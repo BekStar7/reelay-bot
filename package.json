@@ -1,7 +1,7 @@
 {
   "name": "reelay-bot",
   "version": "1.0.0",
-  "description": "Telegram-бот: ссылки TikTok / Instagram / YouTube в группе → видео прямо в чат",
+  "description": "Telegram-бот: ссылки TikTok / Instagram / YouTube в группе → видео и посты с описанием прямо в чат",
   "type": "module",
   "private": true,
   "engines": { "node": ">=24" },

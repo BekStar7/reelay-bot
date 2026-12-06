@@ -13,14 +13,16 @@ RUN mkdir bin \
  && suffix=$([ "$TARGETARCH" = "arm64" ] && echo "_aarch64" || echo "") \
  && curl -fsSL -o bin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux${suffix}" \
  && chmod +x bin/yt-dlp \
- && chown -R node:node bin
+ && chown -R node:node bin \
+ && mkdir data && chown node:node data
 
 COPY package.json ./
 COPY src ./src
 
 ENV NODE_ENV=production \
     YTDLP_PATH=/app/bin/yt-dlp \
-    YTDLP_AUTO_UPDATE=1
+    YTDLP_AUTO_UPDATE=1 \
+    CACHE_FILE=/app/data/cache.json
 
 USER node
 CMD ["node", "src/index.js"]

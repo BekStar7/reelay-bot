@@ -11,7 +11,8 @@ app = "reelay-bot"
 primary_region = "fra"
 
 kill_signal = "SIGTERM"
-kill_timeout = "30s"
+# бот ждёт текущие загрузки до 60 с, затем сохраняет кэш и выходит
+kill_timeout = "70s"
 
 [build]
   dockerfile = "Dockerfile"

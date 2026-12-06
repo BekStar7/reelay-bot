@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { classify, createProgressTracker } from '../src/downloader.js';
+
+test('classify: причины ошибок yt-dlp', () => {
+  const cases = {
+    'ERROR: [generic] File is larger than max-filesize (60000000 bytes > 52428800 bytes)': 'too_big',
+    'ERROR: [TikTok] 123: Your IP address is blocked from accessing this post': 'blocked',
+    'ERROR: [youtube] abc: The uploader has not made this video available in your country': 'blocked',
+    'ERROR: [Instagram] C1a2: Requested content is not available, rate-limit reached or login required': 'private',
+    "ERROR: [youtube] abc: Sign in to confirm you're not a bot": 'private',
+    'ERROR: [youtube] abc: Video unavailable': 'unavailable',
+    'ERROR: [TikTok] 123: HTTP Error 404: Not Found': 'unavailable',
+    'ERROR: something completely unexpected': 'failed',
+    '': 'failed',
+  };
+  for (const [stderr, reason] of Object.entries(cases)) {
+    assert.equal(classify(stderr), reason, stderr);
+  }
+});
+
+function track() {
+  const calls = [];
+  const t = createProgressTracker((percent, info) => calls.push({ percent, ...info }));
+  return { t, calls, last: () => calls.at(-1) };
+}
+
+test('прогресс: одна дорожка', () => {
+  const { t, last } = track();
+  t.onSelected('REELAY_SELECTED 18');
+  t.onLine('REELAY_PROGRESS 18 500 1000');
+  assert.equal(last().percent, 50);
+  t.onLine('REELAY_PROGRESS 18 1000 1000');
+  assert.equal(last().percent, 100);
+});
+
+test('прогресс: видео + звук — пока звук не начат, на него закладываем 10 %', () => {
+  const { t, last } = track();
+  t.onSelected('REELAY_SELECTED 137+140');
+  t.onLine('REELAY_PROGRESS 137 900 900');
+  // видео скачано целиком, но звук ещё впереди: 900 / (900 / 0.9) = 90 %
+  assert.equal(Math.round(last().percent), 90);
+  t.onLine('REELAY_PROGRESS 140 50 100');
+  assert.equal(Math.round(last().percent), 95); // 950 / 1000
+  t.onLine('REELAY_PROGRESS 140 100 100');
+  assert.equal(last().percent, 100);
+  assert.equal(last().total, 1000);
+});
+
+test('прогресс: неизвестный размер и мусорные строки', () => {
+  const { t, calls, last } = track();
+  t.onLine('REELAY_PROGRESS 18 300 NA'); // размер неизвестен → считаем по скачанному
+  assert.equal(last().percent, 100);
+  t.onLine('REELAY_PROGRESS 18 NA NA'); // нечисловые байты — игнорируем
+  t.onSelected('[download] Destination: x.mp4'); // не строка выбора формата
+  assert.equal(calls.length, 1);
+});
+
+test('прогресс: не больше 100 %', () => {
+  const { t, last } = track();
+  t.onLine('REELAY_PROGRESS 18 1200 1000'); // оценка total бывает меньше факта
+  assert.equal(last().percent, 100);
+});

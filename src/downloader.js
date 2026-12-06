@@ -1,4 +1,4 @@
-// Скачивание видео через локальный yt-dlp (+ ffmpeg для склейки дорожек).
+// Скачивание видео (и метаданные постов) через локальный yt-dlp (+ ffmpeg для склейки дорожек).
 // Никаких сторонних API: yt-dlp сам ходит на сайты и разбирает страницы.
 
 import { spawn } from 'node:child_process';
@@ -47,22 +47,83 @@ function run(bin, args, { timeoutMs, onLine, onStdout }) {
   });
 }
 
-function classify(stderr) {
+export function classify(stderr) {
   const s = stderr.toLowerCase();
   if (/file is larger than max-filesize/.test(s)) return 'too_big';
   // TikTok так отвечает и на гео-блок, и на удалённые посты
-  if (/ip address is blocked|not available in your (country|region)|geo.?restrict/.test(s)) return 'blocked';
+  // YouTube: «The uploader has not made this video available in your country»
+  if (/ip address is blocked|available in your (country|region)|geo.?restrict/.test(s)) return 'blocked';
   if (/login|log in|sign in|private|cookies|age-restricted|confirm your age/.test(s)) return 'private';
   if (/not available|unavailable|removed|404|does not exist|no video formats/.test(s)) return 'unavailable';
   return 'failed';
 }
 
 /**
+ * Считает общий прогресс по строкам yt-dlp.
+ * Видео и звук качаются отдельными дорожками. Считаем общий прогресс по байтам;
+ * размер ещё не начатой дорожки неизвестен — для звука закладываем 10 %.
+ */
+export function createProgressTracker(onProgress) {
+  const parts = new Map(); // format_id -> { done, total }
+  let expectedParts = 1;
+  const sum = (k) => [...parts.values()].reduce((a, p) => a + p[k], 0);
+
+  return {
+    /** «REELAY_SELECTED 137+140» — выбранный формат: сколько дорожек будет. */
+    onSelected(line) {
+      const m = line.match(/REELAY_SELECTED (\S+)/);
+      if (m) expectedParts = m[1].split('+').length;
+    },
+    /** «REELAY_PROGRESS <format_id> <downloaded> <total>» */
+    onLine(line) {
+      const [, formatId, done, total] = line.trim().split(/\s+/);
+      const d = Number(done);
+      const t = Number(total);
+      if (!Number.isFinite(d)) return;
+      parts.set(formatId, { done: d, total: Number.isFinite(t) && t > 0 ? t : d });
+      const downloaded = sum('done');
+      const knownTotal = sum('total');
+      const expected = parts.size < expectedParts ? knownTotal / 0.9 : knownTotal;
+      onProgress?.(Math.min(100, (downloaded / expected) * 100), { downloaded, total: expected });
+    },
+  };
+}
+
+/** Общие аргументы сети: cookies, прокси, путь к ffmpeg. */
+function netArgs(cfg) {
+  const args = [];
+  if (cfg.ffmpegPath) args.push('--ffmpeg-location', cfg.ffmpegPath);
+  if (cfg.cookiesFile) args.push('--cookies', cfg.cookiesFile);
+  if (cfg.proxy) args.push('--proxy', cfg.proxy);
+  return args;
+}
+
+/**
+ * Метаданные без скачивания (yt-dlp -J). Для постов без видео (картинки Instagram)
+ * форматов нет — это не ошибка, картинки берём из thumbnails.
+ */
+export async function probe(url, cfg) {
+  const args = [
+    '--ignore-config', '--no-warnings',
+    '-J', '--ignore-no-formats-error',
+    '--socket-timeout', '20', '--retries', '3',
+    '--js-runtimes', `node:${process.execPath}`,
+    ...netArgs(cfg),
+    '--', url,
+  ];
+  const { code, stdout, stderr } = await run(cfg.ytdlpPath, args, { timeoutMs: 60_000 });
+  const json = stdout.trim().split('\n').find((l) => l.startsWith('{'));
+  if (code === 0 && json) return JSON.parse(json);
+  throw new DownloadError(classify(stderr), stderr.trim().split('\n').at(-1));
+}
+
+/**
  * Скачивает видео по ссылке в dir.
  * onProgress(percent 0..100, { downloaded, total }) — общий прогресс по всем дорожкам.
- * @returns {Promise<Array<{path, size, title, duration, width, height, url}>>}
+ * opts.playlistItems — какие элементы карусели качать («2,4»), по умолчанию первые 4.
+ * @returns {Promise<Array<{path, size, title, duration, width, height, url, index}>>}
  */
-export async function download(url, dir, cfg, onProgress) {
+export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4' } = {}) {
   const maxBytes = cfg.maxFileMb * 1024 * 1024;
   const args = [
     '--ignore-config',
@@ -72,7 +133,7 @@ export async function download(url, dir, cfg, onProgress) {
     '--progress-template',
     `download:${PROGRESS} %(info.format_id)s %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s`,
     '--no-playlist', // youtube watch?v=…&list=… → только само видео
-    '--playlist-items', '1:4', // карусели Instagram — не больше 4 роликов
+    '--playlist-items', playlistItems, // карусели Instagram — по умолчанию не больше 4 роликов
     // Совместимость с Telegram: H.264 + AAC в mp4. Сначала — самый крупный вариант,
     // который влезает в лимит (≈90 % на видео, остальное звук), затем до 720p.
     '-S', `vcodec:h264,size:${Math.floor(maxBytes * 0.9)},res:720,acodec:aac,ext:mp4:m4a`,
@@ -92,38 +153,16 @@ export async function download(url, dir, cfg, onProgress) {
     '--no-simulate',
     // прошёл --match-filter, формат выбран; format_id вида «137+140» = видео + звук
     '--print', 'video:REELAY_SELECTED %(format_id)s',
-    '--print', 'after_move:%(.{filepath,title,duration,width,height,webpage_url})j',
+    '--print', 'after_move:%(.{filepath,title,duration,width,height,webpage_url,playlist_index})j',
   ];
-  if (cfg.ffmpegPath) args.push('--ffmpeg-location', cfg.ffmpegPath);
-  if (cfg.cookiesFile) args.push('--cookies', cfg.cookiesFile);
-  if (cfg.proxy) args.push('--proxy', cfg.proxy);
-  args.push('--', url);
+  args.push(...netArgs(cfg), '--', url);
 
-  // Видео и звук качаются отдельными дорожками. Считаем общий прогресс по байтам;
-  // размер ещё не начатой дорожки неизвестен — для звука закладываем 10 %.
-  const parts = new Map(); // format_id -> { done, total }
-  const onLine = (line) => {
-    const [, formatId, done, total] = line.trim().split(/\s+/);
-    const d = Number(done);
-    const t = Number(total);
-    if (!Number.isFinite(d)) return;
-    parts.set(formatId, { done: d, total: Number.isFinite(t) && t > 0 ? t : d });
-    const sum = (k) => [...parts.values()].reduce((a, p) => a + p[k], 0);
-    const downloaded = sum('done');
-    const knownTotal = sum('total');
-    const expected = parts.size < expectedParts ? knownTotal / 0.9 : knownTotal;
-    onProgress?.(Math.min(100, (downloaded / expected) * 100), { downloaded, total: expected });
-  };
-  let expectedParts = 1;
-  const watchSelected = (line) => {
-    const m = line.match(/REELAY_SELECTED (\S+)/);
-    if (m) expectedParts = m[1].split('+').length;
-  };
+  const progress = createProgressTracker(onProgress);
 
   const { code, stdout, stderr } = await run(cfg.ytdlpPath, args, {
     timeoutMs: cfg.timeoutSec * 1000,
-    onLine,
-    onStdout: watchSelected,
+    onLine: progress.onLine,
+    onStdout: progress.onSelected,
   });
 
   const items = [];
@@ -141,6 +180,7 @@ export async function download(url, dir, cfg, onProgress) {
       width: info.width ?? undefined,
       height: info.height ?? undefined,
       url: info.webpage_url ?? url,
+      index: info.playlist_index ?? undefined,
     });
   }
   if (items.length) return items;

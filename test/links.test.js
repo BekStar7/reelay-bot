@@ -70,3 +70,33 @@ test('extractVideoLinks: подпись к фото и без entities, без �
   assert.equal(links.length, 1);
   assert.equal(links[0].platform, 'instagram');
 });
+
+test('посты: тип ссылки и нормализация', () => {
+  const kinds = {
+    'https://www.instagram.com/p/C1a2B3c4D5e/': 'post',
+    'https://www.instagram.com/nasa/p/C1a2B3c4D5e/': 'post',
+    'https://www.instagram.com/reel/C1a2B3c4D5e/': 'video',
+    'https://www.tiktok.com/@user/photo/7312345678901234567': 'post',
+    'https://www.tiktok.com/@user/video/7312345678901234567': 'video',
+    'https://vm.tiktok.com/ZMabc123/': 'video', // выяснится при загрузке
+    'https://www.youtube.com/post/UgkxIkDHJ9iW7XmjtMbke3Ud7rEiV5jSHDnR': 'post',
+    'https://youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/community?lb=UgkxIkDHJ9iW7XmjtMbke3Ud7rEiV5jSHDnR': 'post',
+    'https://youtu.be/dQw4w9WgXcQ': 'video',
+  };
+  for (const [url, kind] of Object.entries(kinds)) {
+    assert.equal(matchVideoUrl(url)?.kind, kind, url);
+  }
+
+  const a = matchVideoUrl('https://www.youtube.com/post/UgkxIkDHJ9iW7XmjtMbke3Ud7rEiV5jSHDnR?si=x');
+  const b = matchVideoUrl('https://m.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/community?lb=UgkxIkDHJ9iW7XmjtMbke3Ud7rEiV5jSHDnR');
+  assert.equal(a.key, b.key);
+  assert.equal(b.url, 'https://www.youtube.com/post/UgkxIkDHJ9iW7XmjtMbke3Ud7rEiV5jSHDnR');
+
+  // пост с именем автора в пути — тот же пост
+  assert.equal(
+    matchVideoUrl('https://www.instagram.com/nasa/p/DgaUGIuDT0h/?igsh=1').key,
+    matchVideoUrl('https://instagram.com/p/DgaUGIuDT0h').key,
+  );
+
+  assert.equal(matchVideoUrl('https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA/community'), null);
+});
