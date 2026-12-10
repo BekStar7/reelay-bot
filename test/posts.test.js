@@ -105,3 +105,15 @@ test('instagram: пост из одной картинки', () => {
   const post = parseInstagramInfo({ description: 'x', formats: [], thumbnails: [{ url: 'https://cdn/1.jpg' }] });
   assert.deepEqual(post.media, [{ type: 'photo', url: 'https://cdn/1.jpg' }]);
 });
+
+test('fetchPost: обычное видео YouTube — не пост (null, без запроса страницы)', async () => {
+  const { fetchPost } = await import('../src/posts.js');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('страница не должна запрашиваться'); };
+  try {
+    const link = { platform: 'youtube', kind: 'video', url: 'https://www.youtube.com/watch?v=jUJ6k4RXjIM' };
+    assert.equal(await fetchPost(link, '/tmp', {}), null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

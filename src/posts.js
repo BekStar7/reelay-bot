@@ -79,6 +79,8 @@ export function parseYoutubePost(html) {
 }
 
 async function youtubePost(link) {
+  // Обычное видео/Shorts — не пост, его качает downloader
+  if (link.kind !== 'post') return null;
   // SOCS — согласие с cookie-баннером, иначе из ЕС приходит страница consent.youtube.com
   const { html } = await fetchPage(link.url, { cookie: 'SOCS=CAI' });
   const post = parseYoutubePost(html);
