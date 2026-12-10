@@ -7,7 +7,7 @@ import { stat } from 'node:fs/promises';
 export class DownloadError extends Error {
   constructor(reason, message) {
     super(message ?? reason);
-    this.reason = reason; // too_big | too_long | blocked | private | unavailable | failed
+    this.reason = reason; // too_big | too_long | blocked | bot_check | private | unavailable | failed
   }
 }
 
@@ -53,6 +53,8 @@ export function classify(stderr) {
   // TikTok так отвечает и на гео-блок, и на удалённые посты
   // YouTube: «The uploader has not made this video available in your country»
   if (/ip address is blocked|available in your (country|region)|geo.?restrict/.test(s)) return 'blocked';
+  // YouTube: «Sign in to confirm you’re not a bot» — IP сервера под подозрением, нужны cookies или прокси
+  if (/not a bot/.test(s)) return 'bot_check';
   if (/login|log in|sign in|private|cookies|age-restricted|confirm your age/.test(s)) return 'private';
   if (/not available|unavailable|removed|404|does not exist|no video formats/.test(s)) return 'unavailable';
   return 'failed';

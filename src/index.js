@@ -2,7 +2,7 @@
 // скачивает видео (или пост с картинками и описанием) и отвечает им прямо в чат.
 
 import { mkdtemp, rm } from 'node:fs/promises';
-import { openAsBlob } from 'node:fs';
+import { openAsBlob, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { createApi } from './telegram.js';
@@ -33,6 +33,12 @@ const cfg = {
   // Файл кэша file_id; пусто — кэш только в памяти и пропадает при перезапуске
   cacheFile: env.CACHE_FILE || '',
 };
+
+// cookies.txt можно передать секретом в base64 (fly secrets): пишем во временный файл
+if (env.COOKIES_B64 && !cfg.cookiesFile) {
+  cfg.cookiesFile = join(cfg.tmpDir, 'reelay-cookies.txt');
+  writeFileSync(cfg.cookiesFile, Buffer.from(env.COOKIES_B64, 'base64'), { mode: 0o600 });
+}
 
 if (!cfg.token) {
   console.error('BOT_TOKEN не задан (см. .env.example)');
@@ -146,6 +152,7 @@ const ERROR_TEXT = {
   too_big: `видео больше ${cfg.maxFileMb} МБ, Telegram не даёт ботам отправлять такие файлы.`,
   too_long: `видео длиннее ${Math.round(cfg.maxDuration / 60)} мин или это прямой эфир.`,
   private: 'видео закрыто или требует входа в аккаунт.',
+  bot_check: 'сайт принял сервер бота за робота и не отдаёт видео. Попробуйте позже.',
   unavailable: 'видео недоступно или удалено.',
   blocked: 'видео удалено или недоступно в регионе сервера бота.',
   queue_full: 'сейчас слишком много загрузок, пришлите ссылку через пару минут.',
@@ -155,6 +162,7 @@ const ERROR_TEXT = {
 const POST_ERROR_TEXT = {
   ...ERROR_TEXT,
   private: 'пост закрыт или требует входа в аккаунт.',
+  bot_check: 'сайт принял сервер бота за робота и не отдаёт пост. Попробуйте позже.',
   unavailable: 'пост недоступен или удалён.',
   blocked: 'пост удалён или недоступен в регионе сервера бота.',
   failed: 'сайт не отдал пост.',
@@ -334,7 +342,7 @@ const ytdlp = await version(cfg).catch((err) => {
   process.exit(1);
 });
 await api.call('deleteWebhook'); // long polling несовместим с вебхуком
-console.log(`@${me.username} запущен · yt-dlp ${ytdlp} · Node ${process.version}`);
+console.log(`@${me.username} запущен · yt-dlp ${ytdlp} · Node ${process.version}${cfg.cookiesFile ? " · cookies" : ""}${cfg.proxy ? " · proxy" : ""}`);
 if (me.can_read_all_group_messages === false) {
   console.warn('⚠ Privacy mode включён: в группах бот видит только команды и ответы ему.\n  @BotFather → /setprivacy → Disable (или сделайте бота админом группы).');
 }
