@@ -93,7 +93,9 @@ export function createProgressTracker(onProgress) {
 
 /** Общие аргументы сети: cookies, прокси, путь к ffmpeg. */
 function netArgs(cfg) {
-  const args = [];
+  // YouTube шифрует ссылки на форматы JS-проверкой («n challenge»); без JS-движка
+  // остаются одни раскадровки. Даём yt-dlp тот же node, на котором работает бот.
+  const args = ['--js-runtimes', `node:${process.execPath}`];
   if (cfg.ffmpegPath) args.push('--ffmpeg-location', cfg.ffmpegPath);
   if (cfg.cookiesFile) args.push('--cookies', cfg.cookiesFile);
   if (cfg.proxy) args.push('--proxy', cfg.proxy);
