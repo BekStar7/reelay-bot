@@ -10,6 +10,7 @@ test('classify: причины ошибок yt-dlp', () => {
     'ERROR: [Instagram] C1a2: Requested content is not available, rate-limit reached or login required': 'private',
     "ERROR: [youtube] abc: Sign in to confirm you're not a bot": 'bot_check',
     'ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies': 'bot_check',
+    'ERROR: [TikTok] 7719869580608392449: Video not available, status code 10231; please report this issue': 'blocked',
     'ERROR: [youtube] abc: Video unavailable': 'unavailable',
     'ERROR: [TikTok] 123: HTTP Error 404: Not Found': 'unavailable',
     'ERROR: something completely unexpected': 'failed',

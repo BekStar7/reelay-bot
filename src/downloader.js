@@ -52,7 +52,8 @@ export function classify(stderr) {
   if (/file is larger than max-filesize/.test(s)) return 'too_big';
   // TikTok так отвечает и на гео-блок, и на удалённые посты
   // YouTube: «The uploader has not made this video available in your country»
-  if (/ip address is blocked|available in your (country|region)|geo.?restrict/.test(s)) return 'blocked';
+  // TikTok: «Video not available, status code 10231» — ролик скрыт в стране сервера
+  if (/ip address is blocked|available in your (country|region)|geo.?restrict|status code 10231/.test(s)) return 'blocked';
   // YouTube: «Sign in to confirm you’re not a bot» — IP сервера под подозрением, нужны cookies или прокси
   if (/not a bot/.test(s)) return 'bot_check';
   if (/login|log in|sign in|private|cookies|age-restricted|confirm your age/.test(s)) return 'private';
