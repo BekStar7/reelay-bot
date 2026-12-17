@@ -25,6 +25,8 @@ kill_timeout = "70s"
   MAX_QUEUE = "20"
   DOWNLOAD_TIMEOUT_SEC = "300"
   TMP_DIR = "/tmp"
+  # YouTube через бесплатный Cloudflare WARP (start.sh)
+  WARP = "1"
 
 # Нет [http_service] → машина не останавливается auto_stop'ом и работает постоянно.
 [[restart]]

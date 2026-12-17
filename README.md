@@ -74,7 +74,7 @@ docker run -d --name reelay --restart unless-stopped --env-file .env \
 | Сломались все ссылки одной платформы | Обновите yt-dlp: `yt-dlp -U` или пересоберите образ |
 | TikTok / YouTube-посты не качаются, а видео качаются | Страницы постов бот читает сам, без yt-dlp и без `PROXY`. Если сайт блокирует IP сервера, поможет только смена IP |
 | Instagram: «требует входа» | Экспортируйте cookies.txt из браузера (лучше со второго аккаунта) и укажите путь в `COOKIES_FILE` |
-| YouTube: «Sign in to confirm you're not a bot» | IP сервера в блоке у YouTube: нужны `COOKIES_FILE` или `PROXY` (резидентный) |
+| YouTube: «Sign in to confirm you’re not a bot» | IP сервера в блоке у YouTube: в Docker включите `WARP=1` (бесплатный Cloudflare WARP только для YouTube), либо задайте `YOUTUBE_PROXY` / `PROXY` (резидентный) или `COOKIES_FILE` |
 | Видео больше 50 МБ | Поднимите свой [telegram-bot-api](https://github.com/tdlib/telegram-bot-api), затем задайте `TELEGRAM_API_URL` и `MAX_FILE_MB=2000` |
 
 Все настройки описаны в `.env.example`.

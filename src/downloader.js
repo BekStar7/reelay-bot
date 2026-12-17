@@ -91,14 +91,24 @@ export function createProgressTracker(onProgress) {
   };
 }
 
+const YOUTUBE_HOST = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/;
+
+/** Прокси для ссылки: у YouTube свой (WARP), если задан, иначе общий. */
+export function proxyFor(url, cfg) {
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {}
+  return (cfg.youtubeProxy && YOUTUBE_HOST.test(host) ? cfg.youtubeProxy : cfg.proxy) || '';
+}
+
 /** Общие аргументы сети: cookies, прокси, путь к ffmpeg. */
-function netArgs(cfg) {
-  // YouTube шифрует ссылки на форматы JS-проверкой («n challenge»); без JS-движка
-  // остаются одни раскадровки. Даём yt-dlp тот же node, на котором работает бот.
-  const args = ['--js-runtimes', `node:${process.execPath}`];
+function netArgs(cfg, url) {
+  const args = [];
   if (cfg.ffmpegPath) args.push('--ffmpeg-location', cfg.ffmpegPath);
   if (cfg.cookiesFile) args.push('--cookies', cfg.cookiesFile);
-  if (cfg.proxy) args.push('--proxy', cfg.proxy);
+  const proxy = proxyFor(url, cfg);
+  if (proxy) args.push('--proxy', proxy);
   return args;
 }
 
@@ -112,7 +122,7 @@ export async function probe(url, cfg) {
     '-J', '--ignore-no-formats-error',
     '--socket-timeout', '20', '--retries', '3',
     '--js-runtimes', `node:${process.execPath}`,
-    ...netArgs(cfg),
+    ...netArgs(cfg, url),
     '--', url,
   ];
   const { code, stdout, stderr } = await run(cfg.ytdlpPath, args, { timeoutMs: 60_000 });
@@ -159,7 +169,7 @@ export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4
     '--print', 'video:REELAY_SELECTED %(format_id)s',
     '--print', 'after_move:%(.{filepath,title,duration,width,height,webpage_url,playlist_index})j',
   ];
-  args.push(...netArgs(cfg), '--', url);
+  args.push(...netArgs(cfg, url), '--', url);
 
   const progress = createProgressTracker(onProgress);
 

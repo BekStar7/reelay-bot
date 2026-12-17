@@ -28,6 +28,8 @@ const cfg = {
   ffmpegPath: env.FFMPEG_PATH || '',
   cookiesFile: env.COOKIES_FILE || '',
   proxy: env.PROXY || '',
+  // Отдельный прокси только для YouTube (WARP из start.sh): Instagram и TikTok идут напрямую
+  youtubeProxy: env.YOUTUBE_PROXY || '',
   autoUpdate: env.YTDLP_AUTO_UPDATE === '1',
   tmpDir: env.TMP_DIR || tmpdir(),
   // Файл кэша file_id; пусто — кэш только в памяти и пропадает при перезапуске
@@ -342,7 +344,7 @@ const ytdlp = await version(cfg).catch((err) => {
   process.exit(1);
 });
 await api.call('deleteWebhook'); // long polling несовместим с вебхуком
-console.log(`@${me.username} запущен · yt-dlp ${ytdlp} · Node ${process.version}${cfg.cookiesFile ? " · cookies" : ""}${cfg.proxy ? " · proxy" : ""}`);
+console.log(`@${me.username} запущен · yt-dlp ${ytdlp} · Node ${process.version}${cfg.cookiesFile ? " · cookies" : ""}${cfg.proxy ? " · proxy" : ""}${cfg.youtubeProxy ? " · youtube proxy" : ""}`);
 if (me.can_read_all_group_messages === false) {
   console.warn('⚠ Privacy mode включён: в группах бот видит только команды и ответы ему.\n  @BotFather → /setprivacy → Disable (или сделайте бота админом группы).');
 }

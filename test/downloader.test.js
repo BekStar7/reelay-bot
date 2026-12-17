@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, createProgressTracker } from '../src/downloader.js';
+import { classify, createProgressTracker, proxyFor } from '../src/downloader.js';
 
 test('classify: причины ошибок yt-dlp', () => {
   const cases = {
@@ -61,4 +61,13 @@ test('прогресс: не больше 100 %', () => {
   const { t, last } = track();
   t.onLine('REELAY_PROGRESS 18 1200 1000'); // оценка total бывает меньше факта
   assert.equal(last().percent, 100);
+});
+
+test('proxyFor: YouTube через свой прокси, остальное — через общий', () => {
+  const cfg = { proxy: 'http://common:1', youtubeProxy: 'socks5://127.0.0.1:40000' };
+  assert.equal(proxyFor('https://www.youtube.com/watch?v=jNQXAC9IVRw', cfg), cfg.youtubeProxy);
+  assert.equal(proxyFor('https://youtu.be/jNQXAC9IVRw', cfg), cfg.youtubeProxy);
+  assert.equal(proxyFor('https://www.instagram.com/reel/abc/', cfg), cfg.proxy);
+  assert.equal(proxyFor('https://www.youtube.com/watch?v=x', { proxy: 'http://common:1' }), 'http://common:1');
+  assert.equal(proxyFor('https://www.tiktok.com/@a/video/1', { youtubeProxy: 'socks5://x:1' }), '');
 });
