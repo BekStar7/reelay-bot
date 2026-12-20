@@ -15,7 +15,8 @@
 
 - Node.js 24, **ни одной npm-зависимости**: Bot API вызывается через встроенный `fetch`, файлы загружаются через `FormData` и `fs.openAsBlob`.
 - Скачивает локальный [yt-dlp](https://github.com/yt-dlp/yt-dlp): он сам заходит на сайты и разбирает страницы, сторонние сервисы и API не используются. ffmpeg склеивает видео и звук в mp4.
-- Видео в формате H.264/AAC mp4 до 720p: оно играет во всех клиентах Telegram и обычно укладывается в 50 МБ.
+- Видео в формате H.264/AAC mp4. YouTube — в 480p; если ролик не влезает в лимит, бот берёт качество ниже, а если низкого нет — то, что есть.
+- Файлы до 80 МБ через свой сервер Bot API на fly.io (`bot-api/`); у облачного api.telegram.org лимит для ботов — 50 МБ.
 - Кэш `file_id` (LRU, сохраняется на диск): если ссылку пришлют повторно, бот отправит видео сразу, без скачивания, в том числе после перезапуска.
 - Очередь с ограничением параллельности, таймауты, повтор при 429 и 5xx. Корректная остановка: бот дожидается текущих загрузок и сохраняет кэш.
 
@@ -75,7 +76,7 @@ docker run -d --name reelay --restart unless-stopped --env-file .env \
 | TikTok / YouTube-посты не качаются, а видео качаются | Страницы постов бот читает сам, без yt-dlp и без `PROXY`. Если сайт блокирует IP сервера, поможет только смена IP |
 | Instagram: «требует входа» | Экспортируйте cookies.txt из браузера (лучше со второго аккаунта) и укажите путь в `COOKIES_FILE` |
 | YouTube: «Sign in to confirm you’re not a bot» | IP сервера в блоке у YouTube: в Docker включите `WARP=1` (бесплатный Cloudflare WARP только для YouTube), либо задайте `YOUTUBE_PROXY` / `PROXY` (резидентный) или `COOKIES_FILE` |
-| Видео больше 50 МБ | Поднимите свой [telegram-bot-api](https://github.com/tdlib/telegram-bot-api), затем задайте `TELEGRAM_API_URL` и `MAX_FILE_MB=2000` |
+| Видео больше лимита | Поднимите свой [telegram-bot-api](https://github.com/tdlib/telegram-bot-api) (для fly.io — `bot-api/fly.toml`), один раз вызовите `logOut` у облачного Bot API, затем задайте `TELEGRAM_API_URL` и `MAX_FILE_MB` (до 2000) |
 
 Все настройки описаны в `.env.example`.
 

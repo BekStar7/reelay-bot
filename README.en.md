@@ -15,7 +15,8 @@ Right after the link, the bot posts a status ("video" or "post") with a download
 
 - Node.js 24 with **zero npm dependencies**: the Bot API is called with the built-in `fetch`, files are uploaded with `FormData` and `fs.openAsBlob`.
 - Downloads with a local [yt-dlp](https://github.com/yt-dlp/yt-dlp): no third-party services or APIs. ffmpeg merges video and audio into mp4.
-- H.264/AAC mp4 up to 720p: plays in every Telegram client and usually fits under 50 MB.
+- H.264/AAC mp4. YouTube comes in 480p; if a video doesn't fit the limit, the bot takes a lower quality, and if there is none, whatever is available.
+- Files up to 80 MB through its own Bot API server on fly.io (`bot-api/`); the cloud api.telegram.org caps bots at 50 MB.
 - `file_id` cache (LRU, persisted to disk): a repeated link is sent instantly without downloading, even after a restart.
 - Bounded concurrency queue, timeouts, retries on 429 and 5xx. Graceful shutdown waits for in-flight downloads and saves the cache.
 
@@ -75,7 +76,7 @@ The image updates yt-dlp on startup and once a day (`YTDLP_AUTO_UPDATE=1`). This
 | TikTok / YouTube posts fail while videos work | The bot reads post pages itself, without yt-dlp and without `PROXY`. If the site blocks the server IP, only a different IP helps |
 | Instagram: "login required" | Export cookies.txt from a browser (preferably a secondary account) and set `COOKIES_FILE` |
 | YouTube: "Sign in to confirm you're not a bot" | The server IP is blocked by YouTube: set `COOKIES_FILE` or a residential `PROXY` |
-| Video larger than 50 MB | Run your own [telegram-bot-api](https://github.com/tdlib/telegram-bot-api), then set `TELEGRAM_API_URL` and `MAX_FILE_MB=2000` |
+| Video over the limit | Run your own [telegram-bot-api](https://github.com/tdlib/telegram-bot-api) (for fly.io see `bot-api/fly.toml`), call `logOut` on the cloud Bot API once, then set `TELEGRAM_API_URL` and `MAX_FILE_MB` (up to 2000) |
 
 All settings are documented in `.env.example`.
 

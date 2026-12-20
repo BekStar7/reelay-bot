@@ -19,7 +19,7 @@ const cfg = {
   allowedChats: new Set((env.ALLOWED_CHAT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean)),
   allowPrivate: env.ALLOW_PRIVATE === '1',
   maxDuration: Number(env.MAX_DURATION_SEC || 900),
-  // 50 МБ — лимит облачного Bot API; с локальным Bot API сервером можно до 2000
+  // 50 МБ — лимит облачного Bot API; со своим Bot API сервером (TELEGRAM_API_URL) — до 2000
   maxFileMb: Number(env.MAX_FILE_MB || 50),
   concurrency: Number(env.CONCURRENCY || 2),
   maxQueue: Number(env.MAX_QUEUE || 20),

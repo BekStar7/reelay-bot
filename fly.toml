@@ -20,7 +20,9 @@ kill_timeout = "70s"
 [env]
   ALLOW_PRIVATE = "0"
   MAX_DURATION_SEC = "900"
-  MAX_FILE_MB = "50"
+  # 80 МБ — через свой Bot API сервер (bot-api/fly.toml); у облачного api.telegram.org лимит 50
+  MAX_FILE_MB = "80"
+  TELEGRAM_API_URL = "http://reelay-bot-api.internal:8081"
   CONCURRENCY = "2"
   MAX_QUEUE = "20"
   DOWNLOAD_TIMEOUT_SEC = "300"
