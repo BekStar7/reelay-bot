@@ -2,7 +2,8 @@
 // Никаких сторонних API: yt-dlp сам ходит на сайты и разбирает страницы.
 
 import { spawn } from 'node:child_process';
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 export class DownloadError extends Error {
   constructor(reason, message) {
@@ -95,12 +96,16 @@ export function createProgressTracker(onProgress) {
 const YOUTUBE_HOST = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/;
 
 /** Прокси для ссылки: у YouTube свой (WARP), если задан, иначе общий. */
-export function proxyFor(url, cfg) {
-  let host = '';
+function hostOf(url) {
   try {
-    host = new URL(url).hostname;
-  } catch {}
-  return (cfg.youtubeProxy && YOUTUBE_HOST.test(host) ? cfg.youtubeProxy : cfg.proxy) || '';
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+export function proxyFor(url, cfg) {
+  return (cfg.youtubeProxy && YOUTUBE_HOST.test(hostOf(url)) ? cfg.youtubeProxy : cfg.proxy) || '';
 }
 
 /** Общие аргументы сети: cookies, прокси, путь к ffmpeg. */
@@ -148,6 +153,50 @@ export async function probe(url, cfg) {
   throw new DownloadError(classify(stderr), stderr.trim().split('\n').at(-1));
 }
 
+/** Размер формата в байтах: точный, примерный или по битрейту и длительности. */
+function formatSize(f, duration) {
+  return f.filesize || f.filesize_approx || (f.tbr && duration ? Math.round((f.tbr * 1000 / 8) * duration) : 0);
+}
+
+/**
+ * Выбирает формат YouTube, который влезает в лимит Telegram вместе со звуком:
+ * лучшее H.264 до 720p, а если не влезает — 480p, 360p и ниже.
+ * @returns {null | {format: string, height: number, size: number}}
+ */
+export function pickYoutubeFormat(info, maxBytes) {
+  const budget = maxBytes * 0.95; // запас на контейнер mp4 и неточность оценки
+  const dur = info.duration;
+  const formats = (info.formats ?? []).map((f) => ({ ...f, size: formatSize(f, dur) })).filter((f) => f.size > 0);
+  const has = (c) => c && c !== 'none';
+
+  // Звук: AAC (m4a), без «-drc» (сжатая динамика), с наибольшим битрейтом
+  const audios = formats
+    .filter((f) => !has(f.vcodec) && has(f.acodec))
+    .sort((a, b) =>
+      (/^mp4a/.test(b.acodec) - /^mp4a/.test(a.acodec)) ||
+      (/drc/.test(a.format_id) - /drc/.test(b.format_id)) ||
+      ((b.abr ?? 0) - (a.abr ?? 0)));
+  const audio = audios[0];
+
+  // Видео без звука: сначала H.264 (играет во всех клиентах Telegram), выше качество — раньше
+  const videos = formats
+    .filter((f) => has(f.vcodec) && !has(f.acodec) && f.height && f.height <= 720)
+    .sort((a, b) =>
+      (/^avc1/.test(b.vcodec) - /^avc1/.test(a.vcodec)) || (b.height - a.height) || (b.size - a.size));
+  if (audio) {
+    for (const v of videos) {
+      if (v.size + audio.size <= budget) return { format: `${v.format_id}+${audio.format_id}`, height: v.height, size: v.size + audio.size };
+    }
+  }
+
+  // Готовые mp4 со звуком (обычно 360p, формат 18)
+  const muxed = formats
+    .filter((f) => has(f.vcodec) && has(f.acodec) && f.ext === 'mp4' && (f.height ?? 0) <= 720)
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
+  const m = muxed.find((f) => f.size <= budget);
+  return m ? { format: m.format_id, height: m.height, size: m.size } : null;
+}
+
 /**
  * Скачивает видео по ссылке в dir.
  * onProgress(percent 0..100, { downloaded, total }) — общий прогресс по всем дорожкам.
@@ -186,7 +235,21 @@ export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4
     '--print', 'video:REELAY_SELECTED %(format_id)s',
     '--print', 'after_move:%(.{filepath,title,duration,width,height,webpage_url,playlist_index})j',
   ];
-  args.push(...netArgs(cfg, url), '--', url);
+  let source = ['--', url];
+  if (YOUTUBE_HOST.test(hostOf(url))) {
+    // YouTube: сначала форматы и длительность, затем качество под лимит (720p → 480p → 360p).
+    // Качаем по уже полученному JSON — второго запроса страницы не будет.
+    const info = await probe(url, cfg);
+    if (info.is_live || info.duration > cfg.maxDuration) throw new DownloadError('too_long');
+    const pick = pickYoutubeFormat(info, maxBytes);
+    if (!pick) throw new DownloadError('too_big');
+    console.log(`[yt] ${info.id}: ${pick.height}p, ~${(pick.size / 1048576).toFixed(1)} МБ (${pick.format})`);
+    const infoPath = join(dir, 'info.json');
+    await writeFile(infoPath, JSON.stringify(info));
+    args[args.indexOf('bv*+ba/b')] = pick.format;
+    source = ['--load-info-json', infoPath];
+  }
+  args.push(...netArgs(cfg, url), ...source);
 
   const progress = createProgressTracker(onProgress);
 
