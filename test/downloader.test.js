@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, createProgressTracker, proxyFor, retryBotCheck, pickYoutubeFormat, DownloadError } from '../src/downloader.js';
+import { classify, createProgressTracker, proxyFor, retryBotCheck, pickYoutubeFormat, isYoutubeShort, DownloadError } from '../src/downloader.js';
 
 test('classify: причины ошибок yt-dlp', () => {
   const cases = {
@@ -114,6 +114,23 @@ test('pickYoutubeFormat: 480p, если нет — ниже, если и ниж�
   assert.equal(pickYoutubeFormat(info({ format_id: '134', vcodec: 'avc1', acodec: 'none', height: 360, tbr: 300 }), 50 * MB).format, '134+140');
   // Без отдельного звука — готовый mp4
   assert.equal(pickYoutubeFormat({ duration: 60, formats: [{ format_id: '18', vcodec: 'avc1', acodec: 'mp4a', ext: 'mp4', height: 360, filesize: 5 * MB }] }, 50 * MB).format, '18');
+  // Вертикальный Shorts: 480p — по короткой стороне (480×854), а не 240×426
+  assert.equal(pickYoutubeFormat(info(
+    { format_id: '229', vcodec: 'avc1', acodec: 'none', width: 240, height: 426, filesize: 1 * MB },
+    { format_id: '231', vcodec: 'avc1', acodec: 'none', width: 480, height: 854, filesize: 3 * MB },
+    { format_id: '232', vcodec: 'avc1', acodec: 'none', width: 720, height: 1280, filesize: 5 * MB },
+  ), 50 * MB).format, '231+140');
   // Ничего не влезает
   assert.equal(pickYoutubeFormat(info(v('135', 480, 45), v('134', 360, 40)), 30 * MB), null);
+});
+
+test('isYoutubeShort: по пометке YouTube, без неё — вертикальное до 3 минут', () => {
+  assert.equal(isYoutubeShort({ media_type: 'short', width: 1080, height: 1920, duration: 27 }), true);
+  assert.equal(isYoutubeShort({ media_type: 'video', width: 1920, height: 1080, duration: 105 }), false);
+  // открыли через /shorts/, но YouTube считает обычным видео
+  assert.equal(isYoutubeShort({ media_type: 'video', width: 320, height: 240, duration: 19 }), false);
+  assert.equal(isYoutubeShort({ media_type: 'livestream', width: 720, height: 1280, duration: 60 }), false);
+  assert.equal(isYoutubeShort({ width: 1080, height: 1920, duration: 59 }), true);
+  assert.equal(isYoutubeShort({ width: 1080, height: 1920, duration: 600 }), false);
+  assert.equal(isYoutubeShort({ width: 1920, height: 1080, duration: 30 }), false);
 });

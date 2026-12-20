@@ -8,7 +8,7 @@ import { join } from 'node:path';
 export class DownloadError extends Error {
   constructor(reason, message) {
     super(message ?? reason);
-    this.reason = reason; // too_big | too_long | blocked | bot_check | private | unavailable | failed
+    this.reason = reason; // too_big | too_long | not_short | blocked | bot_check | private | unavailable | failed
   }
 }
 
@@ -158,6 +158,15 @@ function formatSize(f, duration) {
   return f.filesize || f.filesize_approx || (f.tbr && duration ? Math.round((f.tbr * 1000 / 8) * duration) : 0);
 }
 
+/**
+ * Shorts ли это. YouTube сам помечает ролик (yt-dlp: media_type = short), даже если
+ * прислали обычную ссылку watch?v=…; без пометки — вертикальный и не длиннее 3 минут.
+ */
+export function isYoutubeShort(info) {
+  if (info.media_type) return info.media_type === 'short';
+  return info.height > info.width && info.duration > 0 && info.duration <= 180;
+}
+
 /** Основное качество YouTube: 480p — быстро качается и почти всегда влезает в лимит. */
 export const YOUTUBE_HEIGHT = 480;
 
@@ -177,11 +186,15 @@ function heightRank(h, target) {
 export function pickYoutubeFormat(info, maxBytes, target = YOUTUBE_HEIGHT) {
   const budget = maxBytes * 0.95; // запас на контейнер mp4 и неточность оценки
   const dur = info.duration;
-  const formats = (info.formats ?? []).map((f) => ({ ...f, size: formatSize(f, dur) })).filter((f) => f.size > 0);
+  // «480p» — по короткой стороне кадра: у вертикальных Shorts это 480×854, а не 270×480
+  const res = (f) => (f.width && f.height ? Math.min(f.width, f.height) : f.height ?? 0);
+  const formats = (info.formats ?? [])
+    .map((f) => ({ ...f, size: formatSize(f, dur), res: res(f) }))
+    .filter((f) => f.size > 0);
   const has = (c) => c && c !== 'none';
   const byHeight = (a, b) => {
-    const [ga, ha] = heightRank(a.height ?? 0, target);
-    const [gb, hb] = heightRank(b.height ?? 0, target);
+    const [ga, ha] = heightRank(a.res, target);
+    const [gb, hb] = heightRank(b.res, target);
     return ga - gb || ha - hb;
   };
 
@@ -197,18 +210,18 @@ export function pickYoutubeFormat(info, maxBytes, target = YOUTUBE_HEIGHT) {
   // Видео без звука: по высоте (см. heightRank), на одной высоте — сначала H.264
   // (играет во всех клиентах Telegram), затем с большим битрейтом
   const videos = formats
-    .filter((f) => has(f.vcodec) && !has(f.acodec) && f.height)
+    .filter((f) => has(f.vcodec) && !has(f.acodec) && f.res)
     .sort((a, b) => byHeight(a, b) || (/^avc1/.test(b.vcodec) - /^avc1/.test(a.vcodec)) || (b.size - a.size));
   if (audio) {
     for (const v of videos) {
-      if (v.size + audio.size <= budget) return { format: `${v.format_id}+${audio.format_id}`, height: v.height, size: v.size + audio.size };
+      if (v.size + audio.size <= budget) return { format: `${v.format_id}+${audio.format_id}`, height: v.res, size: v.size + audio.size };
     }
   }
 
   // Готовые mp4 со звуком (обычно 360p, формат 18)
   const muxed = formats.filter((f) => has(f.vcodec) && has(f.acodec) && f.ext === 'mp4').sort(byHeight);
   const m = muxed.find((f) => f.size <= budget);
-  return m ? { format: m.format_id, height: m.height, size: m.size } : null;
+  return m ? { format: m.format_id, height: m.res, size: m.size } : null;
 }
 
 /**
@@ -254,6 +267,8 @@ export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4
     // YouTube: сначала форматы и длительность, затем качество под лимит (720p → 480p → 360p).
     // Качаем по уже полученному JSON — второго запроса страницы не будет.
     const info = await probe(url, cfg);
+    // Из YouTube бот качает только Shorts
+    if (!isYoutubeShort(info)) throw new DownloadError('not_short');
     if (info.is_live || info.duration > cfg.maxDuration) throw new DownloadError('too_long');
     const has = (c) => c && c !== 'none';
     const playable = (info.formats ?? []).filter((f) => has(f.vcodec) || has(f.acodec));

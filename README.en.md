@@ -15,7 +15,8 @@ Right after the link, the bot posts a status ("video" or "post") with a download
 
 - Node.js 24 with **zero npm dependencies**: the Bot API is called with the built-in `fetch`, files are uploaded with `FormData` and `fs.openAsBlob`.
 - Downloads with a local [yt-dlp](https://github.com/yt-dlp/yt-dlp): no third-party services or APIs. ffmpeg merges video and audio into mp4.
-- H.264/AAC mp4. YouTube comes in 480p; if a video doesn't fit the limit, the bot takes a lower quality, and if there is none, whatever is available.
+- From YouTube, only Shorts (and community posts): for a regular video the bot replies that it downloads Shorts only.
+- H.264/AAC mp4. YouTube Shorts come in 480p; if a video doesn't fit the limit, the bot takes a lower quality, and if there is none, whatever is available.
 - Files up to 80 MB through its own Bot API server on fly.io (`bot-api/`); the cloud api.telegram.org caps bots at 50 MB.
 - `file_id` cache (LRU, persisted to disk): a repeated link is sent instantly without downloading, even after a restart.
 - Bounded concurrency queue, timeouts, retries on 429 and 5xx. Graceful shutdown waits for in-flight downloads and saves the cache.
