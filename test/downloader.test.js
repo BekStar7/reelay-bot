@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, createProgressTracker, proxyFor } from '../src/downloader.js';
+import { classify, createProgressTracker, proxyFor, retryBotCheck, DownloadError } from '../src/downloader.js';
 
 test('classify: причины ошибок yt-dlp', () => {
   const cases = {
@@ -71,4 +71,22 @@ test('proxyFor: YouTube через свой прокси, остальное —
   assert.equal(proxyFor('https://www.instagram.com/reel/abc/', cfg), cfg.proxy);
   assert.equal(proxyFor('https://www.youtube.com/watch?v=x', { proxy: 'http://common:1' }), 'http://common:1');
   assert.equal(proxyFor('https://www.tiktok.com/@a/video/1', { youtubeProxy: 'socks5://x:1' }), '');
+});
+
+test('retryBotCheck: повторяет только bot_check и не больше attempts раз', async () => {
+  let n = 0;
+  const ok = await retryBotCheck(async () => {
+    if (++n < 3) throw new DownloadError('bot_check');
+    return 'done';
+  }, { delayMs: 0 });
+  assert.equal(ok, 'done');
+  assert.equal(n, 3);
+
+  n = 0;
+  await assert.rejects(retryBotCheck(async () => { n++; throw new DownloadError('bot_check'); }, { delayMs: 0 }), { reason: 'bot_check' });
+  assert.equal(n, 3);
+
+  n = 0;
+  await assert.rejects(retryBotCheck(async () => { n++; throw new DownloadError('too_big'); }, { delayMs: 0 }), { reason: 'too_big' });
+  assert.equal(n, 1);
 });

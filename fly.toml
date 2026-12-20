@@ -32,6 +32,8 @@ kill_timeout = "70s"
 [[restart]]
   policy = "always"
 
+# 512 МБ не хватало: node, решающий JS-проверку YouTube, занимает ~250 МБ,
+# и при двух загрузках сразу его убивал OOM (yt-dlp потом висел до таймаута)
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "1gb"

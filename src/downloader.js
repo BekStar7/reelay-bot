@@ -114,6 +114,22 @@ function netArgs(cfg, url) {
 }
 
 /**
+ * Повторяет fn, если YouTube ответил «not a bot»: через WARP проверка срабатывает
+ * не на каждый запрос, и вторая-третья попытка через пару секунд обычно проходит.
+ */
+export async function retryBotCheck(fn, { attempts = 3, delayMs = 3000, label = '' } = {}) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err?.reason !== 'bot_check' || i >= attempts) throw err;
+      console.warn(`[retry] ${label} bot_check, попытка ${i + 1} из ${attempts}`);
+      await new Promise((r) => setTimeout(r, delayMs * i));
+    }
+  }
+}
+
+/**
  * Метаданные без скачивания (yt-dlp -J). Для постов без видео (картинки Instagram)
  * форматов нет — это не ошибка, картинки берём из thumbnails.
  */

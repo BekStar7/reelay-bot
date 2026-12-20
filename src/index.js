@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { createApi } from './telegram.js';
 import { extractVideoLinks } from './links.js';
-import { download, selfUpdate, version, DownloadError } from './downloader.js';
+import { download, retryBotCheck, selfUpdate, version, DownloadError } from './downloader.js';
 import { fetchPost } from './posts.js';
 import { createQueue } from './queue.js';
 import { createCache } from './cache.js';
@@ -274,7 +274,7 @@ async function handleLink(msg, link, status) {
       count = post.items.length;
     } else {
       kind = 'video';
-      const items = await download(link.url, dir, cfg, onProgress);
+      const items = await retryBotCheck(() => download(link.url, dir, cfg, onProgress), { label: link.url });
       status.set(`${head()}\n📤 Отправляю в чат…\n${bar(100)}`);
       const sent = [];
       for (const item of items) {
