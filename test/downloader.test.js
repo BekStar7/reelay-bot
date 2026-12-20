@@ -91,30 +91,29 @@ test('retryBotCheck: повторяет только bot_check и не боль�
   assert.equal(n, 1);
 });
 
-test('pickYoutubeFormat: качество под лимит вместе со звуком', () => {
+test('pickYoutubeFormat: 480p, если нет — ниже, если и ниже нет — что есть', () => {
   const MB = 1024 * 1024;
-  const info = (videoMb) => ({
-    duration: 600,
-    formats: [
-      { format_id: '140-drc', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, filesize: 10 * MB },
-      { format_id: '140', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, filesize: 10 * MB },
-      { format_id: '251', vcodec: 'none', acodec: 'opus', abr: 140, filesize: 11 * MB },
-      { format_id: '137', vcodec: 'avc1.640028', acodec: 'none', height: 1080, filesize: videoMb[1080] * MB },
-      { format_id: '136', vcodec: 'avc1.4d401f', acodec: 'none', height: 720, filesize: videoMb[720] * MB },
-      { format_id: '247', vcodec: 'vp9', acodec: 'none', height: 720, filesize: 5 * MB },
-      { format_id: '135', vcodec: 'avc1.4d401e', acodec: 'none', height: 480, filesize_approx: videoMb[480] * MB },
-      { format_id: '134', vcodec: 'avc1.4d401e', acodec: 'none', height: 360, tbr: 300 },
-      { format_id: '18', vcodec: 'avc1.42001E', acodec: 'mp4a.40.2', ext: 'mp4', height: 360, filesize: 30 * MB },
-    ],
-  });
-  // 720p влезает — 1080p не берём
-  assert.equal(pickYoutubeFormat(info({ 1080: 30, 720: 20, 480: 10 }), 50 * MB).format, '136+140');
-  // 720p + звук = 55 МБ > 50 → 480p
-  assert.deepEqual(pickYoutubeFormat(info({ 1080: 90, 720: 45, 480: 30 }), 50 * MB), { format: '135+140', height: 480, size: 40 * MB });
-  // 480p тоже не влезает → 360p (размер по битрейту: 300 кбит/с × 600 с ≈ 21 МБ)
-  assert.equal(pickYoutubeFormat(info({ 1080: 90, 720: 60, 480: 45 }), 50 * MB).format, '134+140');
-  // H.264 не влезает ни в каком качестве → VP9
-  assert.equal(pickYoutubeFormat(info({ 1080: 90, 720: 60, 480: 45 }), 20 * MB).format, '247+140');
-  // ничего не влезает
-  assert.equal(pickYoutubeFormat(info({ 1080: 90, 720: 60, 480: 45 }), 10 * MB), null);
+  const audio = [
+    { format_id: '140-drc', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, filesize: 10 * MB },
+    { format_id: '140', vcodec: 'none', acodec: 'mp4a.40.2', abr: 129, filesize: 10 * MB },
+    { format_id: '251', vcodec: 'none', acodec: 'opus', abr: 140, filesize: 11 * MB },
+  ];
+  const v = (id, height, mb, vcodec = 'avc1.4d401e') => ({ format_id: id, vcodec, acodec: 'none', height, filesize: mb * MB });
+  const info = (...videos) => ({ duration: 600, formats: [...audio, ...videos] });
+
+  // Есть 720p и 1080p, но берём 480p
+  assert.deepEqual(pickYoutubeFormat(info(v('137', 1080, 20), v('136', 720, 15), v('135', 480, 8), v('134', 360, 5)), 50 * MB),
+    { format: '135+140', height: 480, size: 18 * MB });
+  // На 480p — H.264 раньше VP9
+  assert.equal(pickYoutubeFormat(info(v('244', 480, 6, 'vp9'), v('135', 480, 8)), 50 * MB).format, '135+140');
+  // 480p не влезает → 360p
+  assert.equal(pickYoutubeFormat(info(v('135', 480, 45), v('134', 360, 20)), 50 * MB).format, '134+140');
+  // Нет 480p и ниже → 720p, а не 1080p
+  assert.equal(pickYoutubeFormat(info(v('137', 1080, 20), v('136', 720, 15)), 50 * MB).format, '136+140');
+  // Размер по битрейту: 300 кбит/с × 600 с ≈ 21 МБ
+  assert.equal(pickYoutubeFormat(info({ format_id: '134', vcodec: 'avc1', acodec: 'none', height: 360, tbr: 300 }), 50 * MB).format, '134+140');
+  // Без отдельного звука — готовый mp4
+  assert.equal(pickYoutubeFormat({ duration: 60, formats: [{ format_id: '18', vcodec: 'avc1', acodec: 'mp4a', ext: 'mp4', height: 360, filesize: 5 * MB }] }, 50 * MB).format, '18');
+  // Ничего не влезает
+  assert.equal(pickYoutubeFormat(info(v('135', 480, 45), v('134', 360, 40)), 30 * MB), null);
 });

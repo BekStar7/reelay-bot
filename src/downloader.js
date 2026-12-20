@@ -158,16 +158,32 @@ function formatSize(f, duration) {
   return f.filesize || f.filesize_approx || (f.tbr && duration ? Math.round((f.tbr * 1000 / 8) * duration) : 0);
 }
 
+/** Основное качество YouTube: 480p — быстро качается и почти всегда влезает в лимит. */
+export const YOUTUBE_HEIGHT = 480;
+
+/**
+ * Порядок высот: сначала целевая и ниже (480 → 360 → 240…), затем выше, от меньшей
+ * (720 → 1080…) — если низкого качества у видео нет, берём то, что есть.
+ */
+function heightRank(h, target) {
+  return h <= target ? [0, -h] : [1, h];
+}
+
 /**
  * Выбирает формат YouTube, который влезает в лимит Telegram вместе со звуком:
- * лучшее H.264 до 720p, а если не влезает — 480p, 360p и ниже.
+ * 480p, если нет — ниже, если и ниже нет — то, что есть.
  * @returns {null | {format: string, height: number, size: number}}
  */
-export function pickYoutubeFormat(info, maxBytes) {
+export function pickYoutubeFormat(info, maxBytes, target = YOUTUBE_HEIGHT) {
   const budget = maxBytes * 0.95; // запас на контейнер mp4 и неточность оценки
   const dur = info.duration;
   const formats = (info.formats ?? []).map((f) => ({ ...f, size: formatSize(f, dur) })).filter((f) => f.size > 0);
   const has = (c) => c && c !== 'none';
+  const byHeight = (a, b) => {
+    const [ga, ha] = heightRank(a.height ?? 0, target);
+    const [gb, hb] = heightRank(b.height ?? 0, target);
+    return ga - gb || ha - hb;
+  };
 
   // Звук: AAC (m4a), без «-drc» (сжатая динамика), с наибольшим битрейтом
   const audios = formats
@@ -178,11 +194,11 @@ export function pickYoutubeFormat(info, maxBytes) {
       ((b.abr ?? 0) - (a.abr ?? 0)));
   const audio = audios[0];
 
-  // Видео без звука: сначала H.264 (играет во всех клиентах Telegram), выше качество — раньше
+  // Видео без звука: по высоте (см. heightRank), на одной высоте — сначала H.264
+  // (играет во всех клиентах Telegram), затем с большим битрейтом
   const videos = formats
-    .filter((f) => has(f.vcodec) && !has(f.acodec) && f.height && f.height <= 720)
-    .sort((a, b) =>
-      (/^avc1/.test(b.vcodec) - /^avc1/.test(a.vcodec)) || (b.height - a.height) || (b.size - a.size));
+    .filter((f) => has(f.vcodec) && !has(f.acodec) && f.height)
+    .sort((a, b) => byHeight(a, b) || (/^avc1/.test(b.vcodec) - /^avc1/.test(a.vcodec)) || (b.size - a.size));
   if (audio) {
     for (const v of videos) {
       if (v.size + audio.size <= budget) return { format: `${v.format_id}+${audio.format_id}`, height: v.height, size: v.size + audio.size };
@@ -190,9 +206,7 @@ export function pickYoutubeFormat(info, maxBytes) {
   }
 
   // Готовые mp4 со звуком (обычно 360p, формат 18)
-  const muxed = formats
-    .filter((f) => has(f.vcodec) && has(f.acodec) && f.ext === 'mp4' && (f.height ?? 0) <= 720)
-    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
+  const muxed = formats.filter((f) => has(f.vcodec) && has(f.acodec) && f.ext === 'mp4').sort(byHeight);
   const m = muxed.find((f) => f.size <= budget);
   return m ? { format: m.format_id, height: m.height, size: m.size } : null;
 }
@@ -252,8 +266,10 @@ export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4
     } else if (playable.some((f) => formatSize(f, info.duration) > 0)) {
       throw new DownloadError('too_big');
     } else {
-      // Размеры неизвестны — выбирает yt-dlp по -S, лимит проверит --max-filesize
+      // Размеры неизвестны — выбирает yt-dlp по -S (до 480p), лимит проверит --max-filesize
       console.log(`[yt] ${info.id}: размеры форматов неизвестны, выбирает yt-dlp`);
+      const i = args.indexOf('-S') + 1;
+      args[i] = `vcodec:h264,res:${YOUTUBE_HEIGHT},acodec:aac,ext:mp4:m4a`;
     }
     const infoPath = join(dir, 'info.json');
     await writeFile(infoPath, JSON.stringify(info));
