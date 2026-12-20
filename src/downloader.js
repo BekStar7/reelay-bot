@@ -241,12 +241,22 @@ export async function download(url, dir, cfg, onProgress, { playlistItems = '1:4
     // Качаем по уже полученному JSON — второго запроса страницы не будет.
     const info = await probe(url, cfg);
     if (info.is_live || info.duration > cfg.maxDuration) throw new DownloadError('too_long');
+    const has = (c) => c && c !== 'none';
+    const playable = (info.formats ?? []).filter((f) => has(f.vcodec) || has(f.acodec));
+    // Одни раскадровки: YouTube не отдал видео (обычно — ограничение по IP), а не «слишком большое»
+    if (!playable.length) throw new DownloadError('failed', 'YouTube не отдал ни одного формата видео');
     const pick = pickYoutubeFormat(info, maxBytes);
-    if (!pick) throw new DownloadError('too_big');
-    console.log(`[yt] ${info.id}: ${pick.height}p, ~${(pick.size / 1048576).toFixed(1)} МБ (${pick.format})`);
+    if (pick) {
+      console.log(`[yt] ${info.id}: ${pick.height}p, ~${(pick.size / 1048576).toFixed(1)} МБ (${pick.format})`);
+      args[args.indexOf('bv*+ba/b')] = pick.format;
+    } else if (playable.some((f) => formatSize(f, info.duration) > 0)) {
+      throw new DownloadError('too_big');
+    } else {
+      // Размеры неизвестны — выбирает yt-dlp по -S, лимит проверит --max-filesize
+      console.log(`[yt] ${info.id}: размеры форматов неизвестны, выбирает yt-dlp`);
+    }
     const infoPath = join(dir, 'info.json');
     await writeFile(infoPath, JSON.stringify(info));
-    args[args.indexOf('bv*+ba/b')] = pick.format;
     source = ['--load-info-json', infoPath];
   }
   args.push(...netArgs(cfg, url), ...source);
